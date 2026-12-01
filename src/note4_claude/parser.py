@@ -56,7 +56,12 @@ def _remaining(resets_at: datetime, now: datetime) -> timedelta:
     return resets_at.astimezone(timezone.utc) - now.astimezone(timezone.utc)
 
 
-def _parse_window(lines: list[str], i: int, now: datetime) -> Window:
+def _parse_window(lines: list[str], i: int, now: datetime) -> Window | None:
+    """The limit under the heading at ``lines[i]``, or None when no "% used" follows it.
+
+    Other sections reuse a window's heading (a promotional credit has its own "This week" with a
+    dollar balance), so a heading alone is not a limit. The weekly limit is still required by parse().
+    """
     kind, label = _label(lines, i)
     reset_m, pct = None, None
     for j in range(i + 1, min(i + 5, len(lines))):
@@ -68,7 +73,7 @@ def _parse_window(lines: list[str], i: int, now: datetime) -> Window:
             pct = int(pm.group(1))
             break
     if pct is None:
-        raise ParseFailed(f"no '% used' for {lines[i]!r}")
+        return None
     if not 0 <= pct <= 100:
         raise ParseFailed(f"percent out of range for {lines[i]!r}: {pct}")
     if reset_m is None:
@@ -131,8 +136,9 @@ def _parse_split(lines: list[str]) -> dict[str, int]:
 # "All expire ..." for several on the same date, "First expires ..." (the soonest) for several on different dates.
 # Only the type line is required, so a new wording loses at most the date, never the reset.
 RESET_TYPE_RE = re.compile(r"(?P<kind>.+?) reset(?: · (?P<n>\d+))?", re.I)
+# \s, not " ": the live page spaces its dates with non-breaking spaces (U+00A0).
 EXPIRY_RE = re.compile(
-    r"(?P<mon>[a-z]{3})[a-z]* (?P<d>\d{1,2})(?:, (?P<y>\d{4}))?, (?P<h>\d{1,2}):(?P<m>\d{2})\s*(?P<ap>[ap]m)", re.I
+    r"(?P<mon>[a-z]{3})[a-z]*\s+(?P<d>\d{1,2})(?:,\s*(?P<y>\d{4}))?,\s*(?P<h>\d{1,2}):(?P<m>\d{2})\s*(?P<ap>[ap]m)", re.I
 )
 
 
@@ -186,7 +192,8 @@ def parse(text: str, now: datetime) -> Usage:
             headline = ln
             break
 
-    windows = tuple(_parse_window(lines, i, now) for i in range(len(lines)) if _label(lines, i))
+    found = (_parse_window(lines, i, now) for i in range(len(lines)) if _label(lines, i))
+    windows = tuple(w for w in found if w)
     # Every plan has a weekly limit; some (Ultra) have no session limit at all.
     if not any(w.kind == WindowKind.WEEK for w in windows):
         raise ParseFailed("missing required weekly window")

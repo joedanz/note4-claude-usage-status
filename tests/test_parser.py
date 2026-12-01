@@ -215,3 +215,34 @@ def test_a_changed_resets_section_never_fails_the_read():
     u = parse(text, ULTRA_NOW)
     assert u.resets == ()
     assert [w.pct for w in u.windows] == [35, 4]
+
+
+# --- Sections that reuse a window heading but are not limits --------------------------------------
+
+# Seen 2026-12-01: a promotional credit with its own "This week" heading and a dollar balance, not "% used".
+DUET_CREDIT = (
+    "Claude Duet credit\nThis week\n\nResets Fri 2:00 AM\n$212.40 left of $300\n"
+    "$300 in promotional credit each week. Unused credit expires each week. Terms apply\n"
+)
+
+
+def test_a_credit_section_under_a_this_week_heading_is_not_a_limit():
+    text = ultra_text().replace("Usage credits\n", DUET_CREDIT + "Usage credits\n", 1)
+    assert DUET_CREDIT in text
+    u = parse(text, ULTRA_NOW)
+    assert [(w.kind, w.pct) for w in u.windows] == [(WindowKind.WEEK, 35), (WindowKind.MODEL_WEEK, 4)]
+    assert u.resets == parse(ultra_text(), ULTRA_NOW).resets
+    assert u.money == parse(ultra_text(), ULTRA_NOW).money
+
+
+def test_a_model_limit_without_a_percent_drops_only_that_limit():
+    pct_line = "\n4% used\n"
+    assert ultra_text().count(pct_line) == 1
+    u = parse(ultra_text().replace(pct_line, "\nNot started\n"), ULTRA_NOW)
+    assert [(w.kind, w.pct) for w in u.windows] == [(WindowKind.WEEK, 35)]
+
+
+def test_expiry_with_non_breaking_spaces_still_finds_the_date():
+    # The live page spaces its dates with U+00A0: "Expires Dec\xa015, 11:59\xa0PM\xa0EST".
+    text = ultra_text().replace("Expires Dec 15, 11:59 PM EST", "Expires Dec\xa015, 11:59\xa0PM\xa0EST")
+    assert weekly_reset(parse(text, ULTRA_NOW)).expires_at == datetime(2026, 12, 15, 23, 59, tzinfo=NY)
