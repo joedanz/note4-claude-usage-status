@@ -14,6 +14,8 @@ RESET_RE = re.compile(
 )
 PCT_RE = re.compile(r"(\d{1,3})%\s+used")
 ICON_RE = re.compile("[\ue000-\uf8ff]")
+# The page spaces dates and labels with no-break, narrow no-break and thin spaces; the patterns expect " ".
+ODD_SPACES = {0xA0: " ", 0x202F: " ", 0x2009: " "}
 # A model limit nested under "This week": its name on one line, then this caption.
 MODEL_CAP_RE = re.compile(r"Up to \d{1,3}% of your weekly limit", re.I)
 WINDOW_LEN = {
@@ -57,11 +59,7 @@ def _remaining(resets_at: datetime, now: datetime) -> timedelta:
 
 
 def _parse_window(lines: list[str], i: int, now: datetime) -> Window | None:
-    """The limit under the heading at ``lines[i]``, or None when no "% used" follows it.
-
-    Other sections reuse a window's heading (a promotional credit has its own "This week" with a
-    dollar balance), so a heading alone is not a limit. The weekly limit is still required by parse().
-    """
+    """The limit under the heading at lines[i], or None if no "% used" follows (other sections reuse the heading)."""
     kind, label = _label(lines, i)
     reset_m, pct = None, None
     for j in range(i + 1, min(i + 5, len(lines))):
@@ -136,9 +134,8 @@ def _parse_split(lines: list[str]) -> dict[str, int]:
 # "All expire ..." for several on the same date, "First expires ..." (the soonest) for several on different dates.
 # Only the type line is required, so a new wording loses at most the date, never the reset.
 RESET_TYPE_RE = re.compile(r"(?P<kind>.+?) reset(?: · (?P<n>\d+))?", re.I)
-# \s, not " ": the live page spaces its dates with non-breaking spaces (U+00A0).
 EXPIRY_RE = re.compile(
-    r"(?P<mon>[a-z]{3})[a-z]*\s+(?P<d>\d{1,2})(?:,\s*(?P<y>\d{4}))?,\s*(?P<h>\d{1,2}):(?P<m>\d{2})\s*(?P<ap>[ap]m)", re.I
+    r"(?P<mon>[a-z]{3})[a-z]* (?P<d>\d{1,2})(?:, (?P<y>\d{4}))?, (?P<h>\d{1,2}):(?P<m>\d{2})\s*(?P<ap>[ap]m)", re.I
 )
 
 
@@ -176,7 +173,7 @@ def _parse_resets(lines: list[str], now: datetime, windows: tuple[Window, ...]) 
 
 def parse(text: str, now: datetime) -> Usage:
     # claude.ai's icon font (chevrons, info buttons) shows up as private-use glyphs, often on lines of their own.
-    lines = [s for s in (ln.strip() for ln in ICON_RE.sub("", text).splitlines()) if s]
+    lines = [s for s in (ln.strip() for ln in ICON_RE.sub("", text).translate(ODD_SPACES).splitlines()) if s]
     if "Your usage" not in lines:
         raise ParseFailed("no 'Your usage' heading")
     lines = lines[lines.index("Your usage") + 1 :]
@@ -192,8 +189,7 @@ def parse(text: str, now: datetime) -> Usage:
             headline = ln
             break
 
-    found = (_parse_window(lines, i, now) for i in range(len(lines)) if _label(lines, i))
-    windows = tuple(w for w in found if w)
+    windows = tuple(filter(None, (_parse_window(lines, i, now) for i in range(len(lines)) if _label(lines, i))))
     # Every plan has a weekly limit; some (Ultra) have no session limit at all.
     if not any(w.kind == WindowKind.WEEK for w in windows):
         raise ParseFailed("missing required weekly window")

@@ -229,10 +229,7 @@ DUET_CREDIT = (
 def test_a_credit_section_under_a_this_week_heading_is_not_a_limit():
     text = ultra_text().replace("Usage credits\n", DUET_CREDIT + "Usage credits\n", 1)
     assert DUET_CREDIT in text
-    u = parse(text, ULTRA_NOW)
-    assert [(w.kind, w.pct) for w in u.windows] == [(WindowKind.WEEK, 35), (WindowKind.MODEL_WEEK, 4)]
-    assert u.resets == parse(ultra_text(), ULTRA_NOW).resets
-    assert u.money == parse(ultra_text(), ULTRA_NOW).money
+    assert parse(text, ULTRA_NOW) == parse(ultra_text(), ULTRA_NOW)
 
 
 def test_a_model_limit_without_a_percent_drops_only_that_limit():
@@ -242,7 +239,12 @@ def test_a_model_limit_without_a_percent_drops_only_that_limit():
     assert [(w.kind, w.pct) for w in u.windows] == [(WindowKind.WEEK, 35)]
 
 
-def test_expiry_with_non_breaking_spaces_still_finds_the_date():
-    # The live page spaces its dates with U+00A0: "Expires Dec\xa015, 11:59\xa0PM\xa0EST".
-    text = ultra_text().replace("Expires Dec 15, 11:59 PM EST", "Expires Dec\xa015, 11:59\xa0PM\xa0EST")
-    assert weekly_reset(parse(text, ULTRA_NOW)).expires_at == datetime(2026, 12, 15, 23, 59, tzinfo=NY)
+def test_no_break_and_thin_spaces_parse_like_plain_ones():
+    odd = (
+        ultra_text()
+        .replace("Expires Dec 15, 11:59 PM EST", "Expires Dec\xa015, 11:59\u202fPM\xa0EST")
+        .replace("Weekly reset", "Weekly\xa0reset")
+        .replace("Up to 50% of", "Up\u2009to 50%\xa0of")
+    )
+    assert odd != ultra_text()
+    assert parse(odd, ULTRA_NOW) == parse(ultra_text(), ULTRA_NOW)
