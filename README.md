@@ -101,8 +101,11 @@ own: the LaunchAgent starts at login, the collector relaunches its Chrome, and t
 network is not up yet, the daemon exits and launchd retries it every 30 seconds. In the meantime the display keeps its last
 image and its "updated" clock shows how old it is.
 
-**Addressing.** The DevKit reaches the server by LAN address, so give that Mac a DHCP reservation on your router. The
-server binds the LAN address only (never all interfaces), and requires the device key.
+**Addressing.** The DevKit finds the server by the Mac's Bonjour name over mDNS (`http://Your-Mac.local:8099`;
+`note4-claude doctor` prints the exact `SERVER_BASE`), so the Mac's LAN address may change, as it does when macOS rotates
+its private Wi-Fi address. The server binds the LAN address only (never all interfaces) and requires the device key; when
+the address changes, the daemon exits and launchd restarts it on the new one within about 30 seconds. A numeric address
+still works in `SERVER_BASE` if you give the Mac a DHCP reservation instead.
 
 **When the display shows LOG IN AGAIN.** The claude.ai session expired. On that Mac: `note4-claude uninstall`, quit the
 dedicated Chrome (Cmd+Q), `note4-claude login`, quit Chrome, `note4-claude install`.

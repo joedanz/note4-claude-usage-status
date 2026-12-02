@@ -174,9 +174,10 @@ def build_collector(cfg=None, *, serve=True):
     return collector, delivery.server
 
 
-def run_forever(collector: Collector, cfg, sleep=time.sleep) -> None:
+def run_forever(collector: Collector, cfg, sleep=time.sleep, should_restart=lambda: False) -> None:
+    """Tick until should_restart() says so; launchd's KeepAlive then starts a fresh daemon."""
     next_usage = next_status = 0.0
-    while True:
+    while not should_restart():
         t = time.monotonic()
         if t >= next_status:
             _safe(collector.tick_status)

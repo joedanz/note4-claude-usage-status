@@ -1,3 +1,4 @@
+import re
 import note4_claude.collector as collector_mod
 from note4_claude.cli import main
 
@@ -82,6 +83,7 @@ def test_doctor_reports_lan_delivery_state(tmp_path, monkeypatch, capsys):
     main(["doctor"])
     out = capsys.readouterr().out
     assert "delivery: lan" in out and "device key" in out and "GUI session" in out
+    assert re.search(r'SERVER_BASE "http://\S+\.local:8099"', out)
 
 
 def test_push_once_never_binds_the_lan_port(monkeypatch):

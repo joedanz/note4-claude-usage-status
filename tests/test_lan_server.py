@@ -127,3 +127,21 @@ def test_half_open_connection_is_closed_by_the_server():
     finally:
         server.shutdown()
         server.server_close()
+
+
+# The Mac's DHCP address can change under a running daemon (macOS rotates private Wi-Fi addresses).
+@pytest.mark.parametrize(
+    ("now", "moved"),
+    [("192.168.68.59", False), ("127.0.0.1", False), ("192.168.68.71", True)],
+)
+def test_lan_address_moved_only_for_a_new_lan_address(now, moved):
+    from note4_claude.lan_server import lan_address_moved
+
+    assert lan_address_moved("192.168.68.59", detect=lambda: now) is moved
+
+
+def test_local_hostname_is_the_bonjour_name(monkeypatch):
+    from note4_claude import lan_server
+
+    monkeypatch.setattr(lan_server.subprocess, "run", lambda *a, **k: type("R", (), {"returncode": 0, "stdout": "Joes-Mac-mini\n"})())
+    assert lan_server.local_hostname() == "Joes-Mac-mini.local"

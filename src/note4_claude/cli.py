@@ -108,10 +108,11 @@ def cmd_doctor(args) -> int:
     print(f"{_ok(profile.exists())} dedicated profile at {profile}")
     print(f"{_ok(_gui_session())} GUI session (needed for the collector's Chrome)")
     if cfg.delivery == "lan":
-        from note4_claude.lan_server import detect_lan_ip
+        from note4_claude.lan_server import detect_lan_ip, local_hostname
 
         print(f"{_ok(bool(cfg.device_key))} device key in config")
         print(f"     serves on {cfg.lan_bind or detect_lan_ip()}:{cfg.lan_port}")
+        print(f'     firmware: SERVER_BASE "http://{local_hostname()}:{cfg.lan_port}"')
     else:
         key = keychain.get_api_key()
         print(f"{_ok(bool(cfg.device_id))} config device_id = {cfg.device_id or '(unset, run setup --cloud)'}")
@@ -163,10 +164,18 @@ def cmd_run(args) -> int:
     )
     cfg = config_mod.load()
     collector, server = build_collector(cfg)
+    log = logging.getLogger("note4_claude")
+    should_restart = lambda: False  # noqa: E731
     if server is not None:
         threading.Thread(target=server.serve_forever, daemon=True, name="lan-server").start()
-        logging.getLogger("note4_claude").info("serving frames on %s:%s", *server.server_address[:2])
-    run_forever(collector, cfg)
+        host = server.server_address[0]
+        log.info("serving frames on %s:%s", host, server.server_address[1])
+        if not cfg.lan_bind:  # follow the Mac's address: a new DHCP lease restarts the daemon on it
+            from note4_claude.lan_server import lan_address_moved
+
+            should_restart = lambda: lan_address_moved(host)  # noqa: E731
+    run_forever(collector, cfg, should_restart=should_restart)
+    log.info("LAN address changed; exiting so launchd restarts the server on the new one")
     return 0
 
 

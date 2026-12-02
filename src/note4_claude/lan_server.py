@@ -4,6 +4,7 @@ import hmac
 import logging
 import re
 import socket
+import subprocess
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 log = logging.getLogger("note4_claude")
@@ -87,3 +88,18 @@ def detect_lan_ip() -> str:
         return "127.0.0.1"
     finally:
         s.close()
+
+
+def lan_address_moved(bound: str, detect=detect_lan_ip) -> bool:
+    """True once the Mac has a different LAN address from the one the server bound (a new DHCP lease).
+
+    Loopback means the network is briefly down, not that the address moved: keep serving and look again.
+    """
+    return detect() not in (bound, "127.0.0.1")
+
+
+def local_hostname() -> str:
+    """The Mac's Bonjour name (``Name.local``), which the device resolves over mDNS whatever its address is."""
+    r = subprocess.run(["scutil", "--get", "LocalHostName"], capture_output=True, text=True)
+    name = r.stdout.strip() if r.returncode == 0 else ""
+    return f"{name or socket.gethostname().removesuffix('.local')}.local"

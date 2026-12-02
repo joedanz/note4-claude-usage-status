@@ -221,3 +221,16 @@ def test_results_report_what_happened_per_page():
     pusher.fail = True
     c.tick_status()
     assert c.results[2].startswith("error")
+
+
+def test_run_forever_returns_when_the_lan_address_moves():
+    from types import SimpleNamespace
+
+    from note4_claude.collector import run_forever
+
+    ticks = []
+    fake = SimpleNamespace(tick_status=lambda: ticks.append("s"), tick_usage=lambda: ticks.append("u"))
+    cfg = SimpleNamespace(status_interval_s=300, usage_interval_s=240)
+    checks = iter([False, False, True])
+    run_forever(fake, cfg, sleep=lambda s: None, should_restart=lambda: next(checks))
+    assert ticks == ["s", "u"]   # ticked once, then stopped so launchd restarts it on the new address
