@@ -105,7 +105,8 @@ image and its "updated" clock shows how old it is.
 `note4-claude doctor` prints the exact `SERVER_BASE`), so the Mac's LAN address may change, as it does when macOS rotates
 its private Wi-Fi address. The server binds the LAN address only (never all interfaces) and requires the device key; when
 the address changes, the daemon exits and launchd restarts it on the new one within about 30 seconds. A numeric address
-still works in `SERVER_BASE` if you give the Mac a DHCP reservation instead.
+still works in `SERVER_BASE` if you give the Mac a DHCP reservation instead; use that if the Mac is on the LAN through
+more than one interface (Wi-Fi and Ethernet), since its Bonjour name then answers with both addresses.
 
 **When the display shows LOG IN AGAIN.** The claude.ai session expired. On that Mac: `note4-claude uninstall`, quit the
 dedicated Chrome (Cmd+Q), `note4-claude login`, quit Chrome, `note4-claude install`.

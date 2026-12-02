@@ -90,16 +90,18 @@ def detect_lan_ip() -> str:
         s.close()
 
 
-def lan_address_moved(bound: str, detect=detect_lan_ip) -> bool:
-    """True once the Mac has a different LAN address from the one the server bound (a new DHCP lease).
-
-    Loopback means the network is briefly down, not that the address moved: keep serving and look again.
-    """
-    return detect() not in (bound, "127.0.0.1")
+def lan_address_gone(bound: str) -> bool:
+    """True once ``bound`` is no longer one of this Mac's addresses, as after a new DHCP lease (macOS rotates
+    private Wi-Fi addresses). A VPN that takes over the route leaves the LAN address in place, so it is not gone."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        try:
+            s.bind((bound, 0))
+        except OSError:
+            return True
+    return False
 
 
 def local_hostname() -> str:
     """The Mac's Bonjour name (``Name.local``), which the device resolves over mDNS whatever its address is."""
-    r = subprocess.run(["scutil", "--get", "LocalHostName"], capture_output=True, text=True)
-    name = r.stdout.strip() if r.returncode == 0 else ""
-    return f"{name or socket.gethostname().removesuffix('.local')}.local"
+    name = subprocess.run(["scutil", "--get", "LocalHostName"], capture_output=True, text=True, check=True).stdout
+    return f"{name.strip()}.local"

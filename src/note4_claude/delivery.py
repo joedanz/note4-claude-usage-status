@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 from http.server import ThreadingHTTPServer
 
 import httpx
@@ -8,7 +10,7 @@ import httpx
 from note4_claude import keychain
 from note4_claude.config import Config
 from note4_claude.lan import LanSink
-from note4_claude.lan_server import detect_lan_ip, make_server
+from note4_claude.lan_server import detect_lan_ip, lan_address_gone, make_server
 from note4_claude.pusher import Pusher
 from note4_claude.state import State
 
@@ -17,6 +19,7 @@ from note4_claude.state import State
 class Delivery:
     sink: object                      # anything with push(page_id, png, key) -> str
     server: ThreadingHTTPServer | None
+    address_gone: Callable[[], bool] = lambda: False  # True: restart to serve on the Mac's new LAN address
 
 
 def build_delivery(
@@ -47,4 +50,5 @@ def build_delivery(
         server = make_server(sink, host, cfg.lan_port, cfg.device_key, cfg.next_poll_s)
     except OSError as e:
         raise SystemExit(f"Cannot listen on {host}:{cfg.lan_port}: {e}. Is another note4-claude already running?") from e
-    return Delivery(sink, server)
+    # A pinned lan_bind stays put; a detected address is followed when the Mac gets a new one.
+    return Delivery(sink, server) if cfg.lan_bind else Delivery(sink, server, partial(lan_address_gone, host))

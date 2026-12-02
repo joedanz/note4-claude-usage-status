@@ -141,7 +141,7 @@ class Collector:
 
 
 def build_collector(cfg=None, *, serve=True):
-    """The collector plus the LAN server (None for cloud delivery). The server is not started here."""
+    """The collector plus its Delivery; any LAN server (None for cloud delivery) is not started here."""
     from note4_claude.delivery import build_delivery
     from note4_claude.readers import status_reader, usage_reader
 
@@ -171,11 +171,10 @@ def build_collector(cfg=None, *, serve=True):
         save_debug,
         state,
     )
-    return collector, delivery.server
+    return collector, delivery
 
 
 def run_forever(collector: Collector, cfg, sleep=time.sleep, should_restart=lambda: False) -> None:
-    """Tick until should_restart() says so; launchd's KeepAlive then starts a fresh daemon."""
     next_usage = next_status = 0.0
     while not should_restart():
         t = time.monotonic()

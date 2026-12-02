@@ -163,20 +163,12 @@ def cmd_run(args) -> int:
         handlers=[RotatingFileHandler(paths.log_path(), maxBytes=1_000_000, backupCount=3)],
     )
     cfg = config_mod.load()
-    collector, server = build_collector(cfg)
-    log = logging.getLogger("note4_claude")
-    should_restart = lambda: False  # noqa: E731
-    if server is not None:
+    collector, delivery = build_collector(cfg)
+    if (server := delivery.server) is not None:
         threading.Thread(target=server.serve_forever, daemon=True, name="lan-server").start()
-        host = server.server_address[0]
-        log.info("serving frames on %s:%s", host, server.server_address[1])
-        if not cfg.lan_bind:  # follow the Mac's address: a new DHCP lease restarts the daemon on it
-            from note4_claude.lan_server import lan_address_moved
-
-            should_restart = lambda: lan_address_moved(host)  # noqa: E731
-    run_forever(collector, cfg, should_restart=should_restart)
-    log.info("LAN address changed; exiting so launchd restarts the server on the new one")
-    return 0
+        logging.getLogger("note4_claude").info("serving frames on %s:%s", *server.server_address[:2])
+    run_forever(collector, cfg, should_restart=delivery.address_gone)
+    raise SystemExit("The LAN address changed; exiting so launchd restarts the server on the new one.")
 
 
 def cmd_install(args) -> int:

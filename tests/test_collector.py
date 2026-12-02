@@ -1,7 +1,8 @@
 from datetime import datetime, timedelta
+from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
-from note4_claude.collector import STALE_AFTER, Collector
+from note4_claude.collector import STALE_AFTER, Collector, run_forever
 from note4_claude.models import ComponentStatus, NotLoggedIn, StatusData, TransientError
 from note4_claude.pusher import PushError
 from note4_claude.render.screens import render_login
@@ -223,14 +224,11 @@ def test_results_report_what_happened_per_page():
     assert c.results[2].startswith("error")
 
 
-def test_run_forever_returns_when_the_lan_address_moves():
-    from types import SimpleNamespace
-
-    from note4_claude.collector import run_forever
+def test_run_forever_returns_when_asked_to_restart():
 
     ticks = []
     fake = SimpleNamespace(tick_status=lambda: ticks.append("s"), tick_usage=lambda: ticks.append("u"))
     cfg = SimpleNamespace(status_interval_s=300, usage_interval_s=240)
     checks = iter([False, False, True])
     run_forever(fake, cfg, sleep=lambda s: None, should_restart=lambda: next(checks))
-    assert ticks == ["s", "u"]   # ticked once, then stopped so launchd restarts it on the new address
+    assert ticks == ["s", "u"]

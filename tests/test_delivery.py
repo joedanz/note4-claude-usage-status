@@ -66,3 +66,21 @@ def test_no_network_route_at_startup_fails_so_launchd_retries(tmp_path, monkeypa
     cfg = Config(delivery="lan", lan_bind="", lan_port=0, device_key="k" * 32)
     with pytest.raises(SystemExit, match="network"):
         build_delivery(cfg, state=State.load(tmp_path / "s.json"))
+
+
+def test_a_pinned_bind_address_is_never_followed(tmp_path):
+    d = build_delivery(lan_cfg(), state=State.load(tmp_path / "s.json"))
+    try:
+        assert d.address_gone() is False
+    finally:
+        d.server.server_close()
+
+
+def test_a_detected_address_is_followed(tmp_path, monkeypatch):
+    seen = []
+    monkeypatch.setattr("note4_claude.delivery.detect_lan_ip", lambda: "10.9.9.9")
+    monkeypatch.setattr("note4_claude.delivery.make_server", lambda *a, **k: object())
+    monkeypatch.setattr("note4_claude.delivery.lan_address_gone", lambda host: seen.append(host) or True)
+    cfg = Config(delivery="lan", lan_bind="", lan_port=0, device_key="k" * 32)
+    assert build_delivery(cfg, state=State.load(tmp_path / "s.json")).address_gone() is True
+    assert seen == ["10.9.9.9"]
