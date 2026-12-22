@@ -12,6 +12,7 @@ from note4_claude.render.canvas import (
     format_clock,
     hatch_rect,
     new_canvas,
+    stale_label,
     text_width,
     to_png,
 )
@@ -195,7 +196,8 @@ def render_usage(
     plan = usage.plan.replace("(", "").replace(")", "").upper()
     draw_header(
         d, f"CLAUDE - {plan}",
-        updated=usage.captured_at if show_clock else None, stale_since=stale_since,
+        updated=usage.captured_at if show_clock else None,
+        stale=stale_label(stale_since, now) if stale_since else None,
     )
 
     # pace strip (incident takes over the strip)

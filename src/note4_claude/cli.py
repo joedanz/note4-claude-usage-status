@@ -9,7 +9,7 @@ import httpx
 
 from note4_claude import config as config_mod
 from note4_claude import keychain, paths
-from note4_claude.models import NotLoggedIn, TransientError
+from note4_claude.models import NotLoggedIn, ParseFailed, TransientError
 from note4_claude.pusher import device_id_of, list_devices
 from note4_claude.readers import usage_reader
 from note4_claude.state import State
@@ -31,6 +31,9 @@ def _probe() -> int:
     except TransientError as e:
         print(f"TRANSIENT: {e}")
         return 3
+    except ParseFailed as e:
+        print(f"UNRECOGNIZED PAGE: {e}")
+        return 4
     lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
     start = lines.index("Your usage") if "Your usage" in lines else 0
     print("\n".join(lines[start : start + 14]))

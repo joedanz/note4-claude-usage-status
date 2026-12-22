@@ -12,22 +12,32 @@ from playwright.sync_api import Error as PWError
 from playwright.sync_api import TimeoutError as PWTimeout
 from playwright.sync_api import sync_playwright
 
-from note4_claude.models import NotLoggedIn, TransientError
+from note4_claude.models import NotLoggedIn, ParseFailed, TransientError
+from note4_claude.parser import METERS_HEADING, with_meters
 
 USAGE_URL = "https://claude.ai/new#settings/usage"
 HOME_URL = "https://claude.ai/"
 CHROME_APP = "Google Chrome"
 CDP_PORT = 9333
 DIALOG = '[role="dialog"]'
-WEEK_TOGGLE = f'{DIALOG} [data-testid="pace-week-toggle"]'
+WEEK_TOGGLE = f'{DIALOG} :is([data-testid="pace-week-toggle"], button[aria-expanded]:has-text("This week"))'
 WEEK_PANEL_OPEN_JS = (
-    "() => { const b = document.querySelector('[role=\"dialog\"] [data-testid=\"pace-week-toggle\"]');"
+    "() => { const d = document.querySelector('[role=\"dialog\"]');"
+    " const b = d && (d.querySelector('[data-testid=\"pace-week-toggle\"]')"
+    " || [...d.querySelectorAll('button[aria-expanded]')].find(e => e.innerText.includes('This week')));"
     " const p = b && document.getElementById(b.getAttribute('aria-controls') || '');"
     " return !!p && p.innerText.trim().length > 0; }"
 )
 HAS_USAGE_JS = (
     "() => { const d = document.querySelector('[role=\"dialog\"]');"
-    " return !!d && d.innerText.includes('% used'); }"
+    " return !!d && (!!d.querySelector('[role=\"meter\"][aria-valuetext*=\"%\"]') || d.innerText.includes('% used')); }"
+)
+# Each percentage bar as [label, value]. Bars that count dollars (credits) are not limits and have no "%" in their text.
+METERS_JS = (
+    "() => [...document.querySelectorAll('[role=\"dialog\"] [role=\"meter\"][aria-valuetext*=\"%\"]')].map(m => ["
+    " m.getAttribute('aria-label') || (m.getAttribute('aria-labelledby') || '').split(' ')"
+    ".map(id => document.getElementById(id)?.innerText || '').join(' '),"
+    " m.getAttribute('aria-valuenow') || ''])"
 )
 
 
@@ -149,7 +159,11 @@ def ensure_window(port: int = CDP_PORT, *, devtools=_devtools) -> None:
 def is_settled(text: str) -> bool:
     """True once the percentages are rendered and no section still shows a 'Loading' placeholder."""
     loading = any(ln.strip().lower().startswith("loading") for ln in text.splitlines())
-    return "% used" in text and not loading
+    return ("% used" in text or METERS_HEADING in text) and not loading
+
+
+def _dialog_text(page) -> str:
+    return with_meters(page.inner_text(DIALOG), page.evaluate(METERS_JS))
 
 
 def _read_settled(page, *, settle_ms: int = 12000, poll_ms: int = 500) -> str:
@@ -159,12 +173,12 @@ def _read_settled(page, *, settle_ms: int = 12000, poll_ms: int = 500) -> str:
     for them, then return whatever is there: those fields are optional, so a section that never
     loads must not hang or fail the read.
     """
-    text = page.inner_text(DIALOG)
+    text = _dialog_text(page)
     waited = 0
     while not is_settled(text) and waited < settle_ms:
         page.wait_for_timeout(poll_ms)
         waited += poll_ms
-        text = page.inner_text(DIALOG)
+        text = _dialog_text(page)
     return text
 
 
@@ -190,6 +204,18 @@ def _looks_logged_out(page) -> bool:
         page.get_by_text("Continue with Google").count() > 0
         or page.locator('input[type="email"]').count() > 0
     )
+
+
+def _timeout_error(page) -> Exception:
+    """Why no usage appeared: a usage page we no longer recognize (it needs a code change), or just a slow load."""
+    try:
+        dialog = page.locator(DIALOG)
+        text = dialog.first.inner_text(timeout=2000) if dialog.count() else ""
+    except PWError:
+        text = ""
+    if "Your usage" in text:
+        return ParseFailed("the usage page has no percentages the reader recognizes", text=text)
+    return TransientError("usage modal did not appear in time")
 
 
 def read_usage_text(
@@ -220,7 +246,7 @@ def read_usage_text(
                     page.screenshot(path=str(screenshot_to))
                 if _looks_logged_out(page):
                     raise NotLoggedIn("claude.ai shows the login page") from e
-                raise TransientError("usage modal did not appear in time") from e
+                raise _timeout_error(page) from e
             except PWError as e:
                 raise TransientError(str(e)) from e
             _expand_weekly(page)

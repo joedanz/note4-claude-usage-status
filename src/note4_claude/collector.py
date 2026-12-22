@@ -96,6 +96,7 @@ class Collector:
             log.info("transient usage read error: %s", e)
         except ParseFailed as e:
             self.failures += 1
+            text = text or e.text
             log.warning("parse failed (%s in a row): %s", self.failures, e)
             if self.failures == DEBUG_AFTER_FAILURES and self.save_debug and text is not None:
                 self.save_debug(text)

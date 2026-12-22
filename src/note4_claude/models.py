@@ -18,7 +18,11 @@ class TransientError(ReaderError):
 
 
 class ParseFailed(Exception):
-    """The modal text did not contain valid required data."""
+    """The modal text did not contain valid required data. ``text`` is what was on the page, when the reader raised this."""
+
+    def __init__(self, message: str, *, text: str | None = None):
+        super().__init__(message)
+        self.text = text
 
 
 class WindowKind(str, Enum):

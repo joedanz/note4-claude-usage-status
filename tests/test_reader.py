@@ -1,3 +1,5 @@
+import pytest
+
 from note4_claude.readers.usage_reader import is_login_url
 
 
@@ -164,6 +166,9 @@ class FakePage:
         self.reads = 0
         self.waited_ms = 0
 
+    def evaluate(self, js):
+        return []
+
     def inner_text(self, selector):
         self.reads += 1
         return self.texts.pop(0) if len(self.texts) > 1 else self.texts[0]
@@ -205,7 +210,7 @@ class _Toggle:
 
     # page side
     def locator(self, selector):
-        assert "pace-week-toggle" in selector
+        assert "pace-week-toggle" in selector and "This week" in selector
         return self
 
     def wait_for_function(self, js, timeout):
@@ -254,3 +259,58 @@ def test_expand_weekly_never_fails_the_read():
     from note4_claude.readers.usage_reader import _expand_weekly
 
     _expand_weekly(_Toggle("false", click_error=PWTimeout("covered by an overlay")))
+
+
+@pytest.fixture(scope="module")
+def chrome_page():
+    """A blank page in a throwaway headless Chrome, to run the reader's page scripts for real."""
+    from playwright.sync_api import Error, sync_playwright
+
+    with sync_playwright() as p:
+        try:
+            browser = p.chromium.launch(channel="chrome")
+        except Error:
+            pytest.skip("Google Chrome is not available")
+        yield browser.new_page()
+        browser.close()
+
+
+DEC_DIALOG = """<div role="dialog"><p>Your usage</p><p>Ultra</p>
+<span id="w"><button aria-expanded="false" onclick="this.setAttribute('aria-expanded','true');
+this.setAttribute('aria-controls','panel');document.getElementById('panel').innerHTML=
+'<span id=f>Fable</span><p>Up to 50% of your weekly limit</p><p>Resets Friday 2:00 AM</p><div role=meter aria-valuenow=28 aria-valuetext=\\'28% of Fable limit\\' aria-labelledby=f></div>'">This week</button></span>
+<p>Resets Friday 2:00 AM</p><p>29%</p>
+<div role="meter" aria-valuenow="29" aria-valuetext="29% used" aria-labelledby="w"></div><div id="panel"></div>
+<span id="c"><button aria-expanded="false">Claude Duet credit</button></span>
+<div role="meter" aria-valuenow="9.5" aria-valuetext="$47.50 / $500 used" aria-labelledby="c"></div></div>"""
+
+
+def test_page_scripts_find_the_meters_and_open_the_weekly_panel(chrome_page):
+    from note4_claude.readers.usage_reader import HAS_USAGE_JS, _expand_weekly, _read_settled
+
+    chrome_page.set_content(DEC_DIALOG)
+    assert chrome_page.evaluate(HAS_USAGE_JS)
+    _expand_weekly(chrome_page)
+    text = _read_settled(chrome_page, settle_ms=0)
+    # the dollar meter is not a limit
+    assert text.endswith("Usage meters\n29 This week\n28 Fable")
+
+
+def test_a_dialog_without_meters_or_percentages_is_not_usage_yet(chrome_page):
+    from note4_claude.readers.usage_reader import HAS_USAGE_JS
+
+    chrome_page.set_content('<div role="dialog">Your usage<br>Ultra<br>29%</div>')
+    assert not chrome_page.evaluate(HAS_USAGE_JS)
+
+
+def test_timeout_on_an_unrecognized_usage_page_is_a_parse_failure_with_its_text(chrome_page):
+    from note4_claude.models import ParseFailed, TransientError
+    from note4_claude.readers.usage_reader import _timeout_error
+
+    chrome_page.set_content('<div role="dialog">Your usage<br>Ultra<br>29%</div>')
+    err = _timeout_error(chrome_page)
+    assert isinstance(err, ParseFailed) and "29%" in err.text
+    chrome_page.set_content('<div role="dialog">Loading</div>')
+    assert isinstance(_timeout_error(chrome_page), TransientError)
+    chrome_page.set_content("<p>offline</p>")
+    assert isinstance(_timeout_error(chrome_page), TransientError)

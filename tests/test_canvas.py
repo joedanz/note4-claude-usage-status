@@ -96,3 +96,14 @@ def test_wrap_text_ellipsizes_what_does_not_fit():
 def test_wrap_text_handles_a_single_endless_word():
     lines = wrap_text("x" * 200, 100, 9, max_lines=2)
     assert len(lines) <= 2 and all(text_width(line, 9) <= 100 for line in lines)
+
+
+def test_stale_label_gains_the_date_after_a_day():
+    from datetime import datetime
+
+    from note4_claude.render.canvas import stale_label
+
+    since = datetime(2026, 12, 9, 9, 19)
+    assert stale_label(since, datetime(2026, 12, 9, 15, 0)) == "STALE 9:19 AM"
+    assert stale_label(since, datetime(2026, 12, 10, 9, 18)) == "STALE 9:19 AM"
+    assert stale_label(since, datetime(2026, 12, 10, 9, 19)) == "STALE Dec 9 9:19 AM"

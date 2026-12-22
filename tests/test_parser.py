@@ -5,7 +5,7 @@ import pytest
 
 from note4_claude.sample import SAMPLE_NOW, ULTRA_NOW, sample_text, ultra_text
 from note4_claude.models import LimitReset, ParseFailed, WindowKind
-from note4_claude.parser import parse
+from note4_claude.parser import parse, with_meters
 
 NY = ZoneInfo("America/New_York")
 NOW = SAMPLE_NOW
@@ -248,3 +248,80 @@ def test_no_break_and_thin_spaces_parse_like_plain_ones():
     )
     assert odd != ultra_text()
     assert parse(odd, ULTRA_NOW) == parse(ultra_text(), ULTRA_NOW)
+
+
+# --- Percentages from the page's progress bars ---------------------------------------------------
+
+# Seen 2026-12-22: the visible text dropped "used" ("29%", "28% of Fable limit"). Money amounts are made up.
+DEC_NOW = datetime(2026, 12, 22, 15, 40, tzinfo=NY)
+DEC_PAGE = """Settings
+Usage
+Your usage
+Ultra
+2x usage and a free reset
+As a holiday gift, you get up to 2x usage until Jan 3, 4 PM PT, plus a limit reset to use by Dec 25, 2:59 AM EST.
+Reset for free
+This week
+
+Resets Friday 2:00 AM
+Now: day 5 of 7
+29%
+Claude Code
+14%
+Cowork
+15%
+Fable
+Up to 50% of your weekly limit
+Resets Friday 2:00 AM
+Now: day 5 of 7
+28% of Fable limit
+Usage we’re covering for you
+Holiday usage
+Ends Jan 3
+2x as far
+Claude Duet credit
+Resets Fri 2:00 AM
+$20.00 / $300 used
+Limit resets
+2 available
+Fable reset
+Expires Mar 9, 2027, 2:59 AM EST
+Weekly reset
+Expires Dec 25, 2:59 AM EST
+Usage credits
+Available for any task.
+$8.20
+"""
+DEC_METERS = [("This week", "29"), ("Claude Code", "14"), ("Cowork", "15"), ("Fable", "28")]
+
+
+def test_percentages_come_from_the_meters_whatever_the_text_says():
+    u = parse(with_meters(DEC_PAGE, DEC_METERS), DEC_NOW)
+    assert [(w.label, w.pct) for w in u.windows] == [("Weekly", 29), ("Fable", 28)]
+    assert u.windows[0].resets_at == datetime(2026, 12, 25, 2, 0, tzinfo=NY)
+    assert [(r.kind, r.refills) for r in u.resets] == [("Fable", "Fable"), ("Weekly", "Weekly")]
+    assert u.money.usage_credits_usd == 8.20
+    reworded = DEC_PAGE.replace("29%", "about a third").replace("28% of Fable limit", "plenty left")
+    assert parse(with_meters(reworded, DEC_METERS), DEC_NOW).windows == u.windows
+
+
+def test_a_meter_is_used_once_so_a_credit_reusing_its_heading_is_not_a_limit():
+    text = DEC_PAGE.replace("Usage credits\n", DUET_CREDIT + "Usage credits\n", 1)
+    u = parse(with_meters(text, DEC_METERS), DEC_NOW)
+    assert [(w.label, w.pct) for w in u.windows] == [("Weekly", 29), ("Fable", 28)]
+
+
+def test_fractional_and_malformed_meters():
+    meters = [("This week", "28.6"), ("Fable", "n/a")]
+    u = parse(with_meters(DEC_PAGE, meters), DEC_NOW)
+    assert [(w.label, w.pct) for w in u.windows] == [("Weekly", 29)]
+
+
+def test_out_of_range_meter_fails():
+    with pytest.raises(ParseFailed):
+        parse(with_meters(DEC_PAGE, [("This week", "290")]), DEC_NOW)
+
+
+def test_text_without_meters_still_parses():
+    # Saved last-good text from before the meters were read.
+    assert with_meters(FIXTURE, []) == FIXTURE
