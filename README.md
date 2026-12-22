@@ -119,7 +119,7 @@ to run beside the daemon.
 | On the screen | Meaning |
 |---|---|
 | **LOG IN AGAIN** on page 1 | The dedicated profile's claude.ai session expired (see above). |
-| **STALE hh:mm** badge on page 1 | No good read for 15 minutes. The last numbers are still shown. |
+| **STALE hh:mm** badge on page 1 | No good read for 15 minutes; after a day the badge also shows the date. The last numbers are still shown. If the log says `parse failed`, claude.ai probably changed its usage page. |
 | An old "updated" time | The collector or the Mac is down, or the device cannot reach it. Check `note4-claude doctor` and `~/Library/Logs/note4-claude.log`. |
 | A small banner along the bottom edge | The DevKit's battery is below 10%. |
 

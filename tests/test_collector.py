@@ -3,7 +3,7 @@ from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
 from note4_claude.collector import STALE_AFTER, Collector, run_forever
-from note4_claude.models import ComponentStatus, NotLoggedIn, StatusData, TransientError
+from note4_claude.models import ComponentStatus, NotLoggedIn, ParseFailed, StatusData, TransientError
 from note4_claude.pusher import PushError
 from note4_claude.render.screens import render_login
 from note4_claude.render.usage_page import render_usage
@@ -142,6 +142,14 @@ def test_three_parse_failures_save_debug_once():
     for _ in range(5):
         c.tick_usage()
     assert saved == ["garbage"]      # at the third consecutive failure only
+
+
+def test_three_unrecognized_pages_save_the_text_the_reader_saw():
+    saved = []
+    c, _, _ = make([ParseFailed("no usage on the page", text="new layout")], save_debug=saved.append)
+    for _ in range(5):
+        c.tick_usage()
+    assert saved == ["new layout"]
 
 
 def test_stale_badge_after_fifteen_minutes():

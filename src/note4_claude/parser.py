@@ -24,6 +24,30 @@ WINDOW_LEN = {
     WindowKind.MODEL_WEEK: timedelta(days=7),
 }
 TOLERANCE = timedelta(minutes=1)
+# The page's progress bars, which the reader appends to the visible text: "29 This week". Their values are
+# accessibility attributes, so they survive rewordings of the text around them.
+METERS_HEADING = "Usage meters"
+METER_RE = re.compile(r"(?P<value>\d+(?:\.\d+)?) (?P<label>.+)")
+
+
+def with_meters(text: str, meters) -> str:
+    """The page text plus its (label, value) progress bars, in the form parse() reads back."""
+    if not meters:
+        return text
+    lines = [f"{value} {' '.join(label.split())}" for label, value in meters]
+    return "\n".join([text.rstrip("\n"), METERS_HEADING, *lines])
+
+
+def _split_meters(lines: list[str]) -> tuple[list[str], dict[str, int]]:
+    """The page's own lines, and the percentage of each labeled progress bar (the first, if a label repeats)."""
+    if METERS_HEADING not in lines:
+        return lines, {}
+    at = len(lines) - 1 - lines[::-1].index(METERS_HEADING)
+    meters: dict[str, int] = {}
+    for ln in lines[at + 1 :]:
+        if m := METER_RE.fullmatch(ln):
+            meters.setdefault(m["label"].lower(), round(float(m["value"])))
+    return lines[:at], meters
 
 
 def _label(lines: list[str], i: int) -> tuple[WindowKind, str] | None:
@@ -58,17 +82,19 @@ def _remaining(resets_at: datetime, now: datetime) -> timedelta:
     return resets_at.astimezone(timezone.utc) - now.astimezone(timezone.utc)
 
 
-def _parse_window(lines: list[str], i: int, now: datetime) -> Window | None:
-    """The limit under the heading at lines[i], or None if no "% used" follows (other sections reuse the heading)."""
+def _parse_window(lines: list[str], i: int, now: datetime, meters: dict[str, int]) -> Window | None:
+    """The limit under the heading at lines[i], or None if it has neither a progress bar nor a "% used" line.
+
+    Its bar is taken out of ``meters``: a later section that reuses the heading (a credit) is not a limit.
+    """
     kind, label = _label(lines, i)
-    reset_m, pct = None, None
+    reset_m, pct = None, meters.pop(lines[i].lower(), None)
     for j in range(i + 1, min(i + 5, len(lines))):
         if _label(lines, j):
             break
         reset_m = reset_m or RESET_RE.search(lines[j])
-        pm = PCT_RE.search(lines[j])
-        if pm:
-            pct = int(pm.group(1))
+        if pm := PCT_RE.search(lines[j]):
+            pct = int(pm.group(1)) if pct is None else pct
             break
     if pct is None:
         return None
@@ -174,6 +200,7 @@ def _parse_resets(lines: list[str], now: datetime, windows: tuple[Window, ...]) 
 def parse(text: str, now: datetime) -> Usage:
     # claude.ai's icon font (chevrons, info buttons) shows up as private-use glyphs, often on lines of their own.
     lines = [s for s in (ln.strip() for ln in ICON_RE.sub("", text).translate(ODD_SPACES).splitlines()) if s]
+    lines, meters = _split_meters(lines)
     if "Your usage" not in lines:
         raise ParseFailed("no 'Your usage' heading")
     lines = lines[lines.index("Your usage") + 1 :]
@@ -189,7 +216,8 @@ def parse(text: str, now: datetime) -> Usage:
             headline = ln
             break
 
-    windows = tuple(filter(None, (_parse_window(lines, i, now) for i in range(len(lines)) if _label(lines, i))))
+    found = (_parse_window(lines, i, now, meters) for i in range(len(lines)) if _label(lines, i))
+    windows = tuple(filter(None, found))
     # Every plan has a weekly limit; some (Ultra) have no session limit at all.
     if not any(w.kind == WindowKind.WEEK for w in windows):
         raise ParseFailed("missing required weekly window")

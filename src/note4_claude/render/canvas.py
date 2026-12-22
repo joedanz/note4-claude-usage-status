@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import io
-from datetime import datetime
+from datetime import datetime, timedelta
 from functools import lru_cache
 
 from PIL import Image, ImageDraw, ImageFont
@@ -70,14 +70,19 @@ def badge(d, right: int, y: int, label: str, size: int = 9) -> int:
     return right - wpx
 
 
-def draw_header(d, title: str, *, updated: datetime | None = None, stale_since: datetime | None = None) -> None:
-    """The title bar every page shares: title left, "updated HH:MM" (or an inverted STALE badge) right."""
+def stale_label(since: datetime, now: datetime) -> str:
+    """"STALE 9:19 AM", with the date once a day has passed and the time alone would read as today's."""
+    day = f"{since:%b} {since.day} " if now - since >= timedelta(days=1) else ""
+    return f"STALE {day}{format_clock(since)}"
+
+
+def draw_header(d, title: str, *, updated: datetime | None = None, stale: str | None = None) -> None:
+    """The title bar every page shares: title left, "updated HH:MM" (or the inverted ``stale`` label) right."""
     draw_text(d, (10, HEADER_H // 2), title, 10, bold=True, anchor="lm")
-    if stale_since is not None:
-        label = f"STALE {format_clock(stale_since)}"
-        wpx = int(text_width(label, 10, True)) + 12
+    if stale is not None:
+        wpx = int(text_width(stale, 10, True)) + 12
         d.rectangle((W - wpx - 4, 2, W - 4, HEADER_H - 4), fill=0)
-        draw_text(d, (W - wpx + 2, HEADER_H // 2 - 1), label, 10, bold=True, fill=1, anchor="lm")
+        draw_text(d, (W - wpx + 2, HEADER_H // 2 - 1), stale, 10, bold=True, fill=1, anchor="lm")
     elif updated is not None:
         label = f"updated {format_clock(updated)}"
         draw_text(d, (W - 10 - text_width(label, 10), HEADER_H // 2), label, 10, anchor="lm")
