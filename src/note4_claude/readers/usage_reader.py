@@ -21,6 +21,8 @@ from note4_claude.parser import METERS_HEADING, with_meters
 log = logging.getLogger("note4_claude")
 USAGE_URL = "https://claude.ai/new#settings/usage"
 HOME_URL = "https://claude.ai/"
+LIGHT_URL = "https://claude.ai/robots.txt"     # a few lines of text on claude.ai: a tab to ask for data from, no app to load
+FULL_LOAD_EVERY_S = 24 * 3600.0
 CHROME_APP = "Google Chrome"
 CDP_PORT = 9333
 DIALOG = '[role="dialog"]'
@@ -222,12 +224,79 @@ def _timeout_error(page) -> Exception:
     return TransientError("usage modal did not appear in time")
 
 
-def _read_feed(page, responses: list, *, timeout_ms: int, settle_ms: int = 8000, poll_ms: int = 250) -> str | None:
+class DataRequests:
+    """The data requests the full usage page made, to repeat from a nearly blank tab.
+
+    Forgotten after a day, so one full load a day picks up a changed plan, address or section.
+    """
+
+    def __init__(self, *, clock=time.monotonic):
+        self._clock = clock
+        self._learned_at = 0.0
+        self.urls: list[tuple[str, str]] = []
+        self.plan: str | None = None
+
+    def learn(self, urls: list[tuple[str, str]], plan: str | None) -> None:
+        # The plan comes from the app's own start-up data, too much to fetch again every time.
+        self.urls = [u for u in dict.fromkeys(urls) if u[0] != "app"]
+        self.plan, self._learned_at = plan, self._clock()
+
+    @property
+    def usable(self) -> bool:
+        return bool(self.urls) and self._clock() - self._learned_at < FULL_LOAD_EVERY_S
+
+
+# Each URL's JSON, or null for anything but a plain success (signed out, refused, changed, timed out).
+FETCH_JS = """urls => Promise.all(urls.map(async u => {
+  try {
+    const r = await fetch(u, {signal: AbortSignal.timeout(15000)});
+    return r.ok ? await r.json() : null;
+  } catch { return null; }
+}))"""
+
+
+def _light_tab(ctx):
+    """The collector's own idle tab, on a tiny claude.ai page. It stays open between reads."""
+    page = next((p for p in ctx.pages if p.url == LIGHT_URL), None)
+    if page is None:
+        page = next((p for p in ctx.pages if p.url == "about:blank"), None) or ctx.new_page()
+        page.goto(LIGHT_URL, wait_until="domcontentloaded", timeout=15000)
+    return page
+
+
+def _read_light(ctx, known: DataRequests) -> str | None:
+    """The usage data without loading the usage page, or None if the page has to be loaded after all."""
+    try:
+        bodies = _light_tab(ctx).evaluate(FETCH_JS, [url for _, url in known.urls])
+    except PWError as e:
+        log.info("light read failed, loading the usage page: %s", e)
+        return None
+    snap = feed.Snapshot()
+    if known.plan:
+        snap.data["plan"] = known.plan
+    for (name, _), body in zip(known.urls, bodies):
+        snap.add(name, body)
+    return _checked(snap, "loading the usage page")
+
+
+def _checked(snap: feed.Snapshot, otherwise: str) -> str | None:
+    """The snapshot as text if it parses. If not, the log says what happens instead."""
+    text = snap.to_text()
+    try:
+        feed.parse_feed(text, datetime.now().astimezone())
+    except ParseFailed as e:
+        log.warning("usage data not usable, %s instead: %s", otherwise, e)
+        return None
+    return text
+
+
+def _read_feed(page, responses: list, known: DataRequests | None = None, *, timeout_ms: int, settle_ms: int = 8000, poll_ms: int = 250) -> str | None:
     """The usage data among the page's own responses, or None if it never came or is not what we know.
 
     ``responses`` fills up while the page loads. Once the limits are in, the optional parts get a bounded wait.
     """
     snap, waited, limits_at = feed.Snapshot(), 0, None
+    urls: list[tuple[str, str]] = []
     while not snap.complete and waited < timeout_ms:
         if is_login_url(page.url):
             return None
@@ -238,18 +307,16 @@ def _read_feed(page, responses: list, *, timeout_ms: int, settle_ms: int = 8000,
             try:
                 if response.ok:
                     snap.add(name, response.json())
+                    urls.append((name, response.url))
             except (PWError, ValueError) as e:      # the body is gone, or not JSON
                 log.info("could not read the %s response: %s", name, e)
         if limits_at is None and "limits" in snap.data:
             limits_at = waited
         if limits_at is not None and waited - limits_at >= settle_ms:
             break
-    text = snap.to_text()
-    try:
-        feed.parse_feed(text, datetime.now().astimezone())
-    except ParseFailed as e:
-        log.warning("usage data not usable, reading the page instead: %s", e)
-        return None
+    text = _checked(snap, "reading the page")
+    if text and known is not None:
+        known.learn(urls, snap.data.get("plan"))
     return text
 
 
@@ -259,8 +326,12 @@ def read_usage_text(
     timeout_ms: int = 30000,
     screenshot_to: Path | None = None,
     port: int = CDP_PORT,
+    known: DataRequests | None = None,
 ) -> str:
-    """Load the usage page in the collector's Chrome and return the data it received, else its visible text."""
+    """The usage data, or failing that the visible text of the usage page, from the collector's Chrome.
+
+    With ``known`` filled by an earlier read, only the data is requested. Otherwise the usage page is loaded.
+    """
     ensure_chrome(profile_dir, port)
     ensure_window(port)
     with sync_playwright() as p:
@@ -271,12 +342,14 @@ def read_usage_text(
         page = None
         try:
             ctx = browser.contexts[0] if browser.contexts else browser.new_context()
+            if known is not None and known.usable and (text := _read_light(ctx, known)):
+                return text
             page = ctx.new_page()
             responses: list = []
             page.on("response", lambda r: responses.append((name, r)) if (name := feed.endpoint(r.url)) else None)
             try:
                 page.goto(USAGE_URL, wait_until="domcontentloaded", timeout=timeout_ms)
-                if text := _read_feed(page, responses, timeout_ms=timeout_ms // 2):
+                if text := _read_feed(page, responses, known, timeout_ms=timeout_ms // 2):
                     return text
                 page.wait_for_selector(DIALOG, timeout=timeout_ms)
                 page.wait_for_function(HAS_USAGE_JS, timeout=timeout_ms)
