@@ -155,10 +155,12 @@ def build_collector(cfg=None, *, serve=True):
     def now() -> datetime:
         return datetime.now().astimezone()
 
+    known = usage_reader.DataRequests()             # after one full page load, later reads only ask for the data
+
     def read_usage() -> str:
         shot = paths.debug_dir() / "last.png"
         paths.debug_dir().mkdir(parents=True, exist_ok=True)
-        return usage_reader.read_usage_text(paths.profile_dir(), screenshot_to=shot)
+        return usage_reader.read_usage_text(paths.profile_dir(), screenshot_to=shot, known=known)
 
     def save_debug(text: str) -> None:
         paths.debug_dir().mkdir(parents=True, exist_ok=True)

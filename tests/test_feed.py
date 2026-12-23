@@ -120,8 +120,8 @@ def test_endpoints():
 # --- The reader's side: responses as they arrive ---------------------------------------------------
 
 class Response:
-    def __init__(self, body, ok=True):
-        self.body, self.ok = body, ok
+    def __init__(self, body, ok=True, url="https://claude.ai/u"):
+        self.body, self.ok, self.url = body, ok, url
 
     def json(self):
         if isinstance(self.body, Exception):
@@ -173,3 +173,72 @@ def test_reader_falls_back_when_the_data_is_missing_refused_or_changed():
         assert _read_feed(Page(), responses, timeout_ms=500) is None
     page = Page("https://claude.ai/login")
     assert _read_feed(page, [], timeout_ms=15000) is None and page.waited == 0
+
+
+# --- Light reads: the same requests again, without the page ----------------------------------------
+
+class Tab(Page):
+    def __init__(self, url, bodies=None):
+        super().__init__(url)
+        self.bodies, self.gotos, self.asked = bodies or {}, [], None
+
+    def goto(self, url, **kw):
+        self.gotos.append(url)
+        self.url = url
+
+    def evaluate(self, js, urls):
+        self.asked = urls
+        return [self.bodies.get(u) for u in urls]
+
+
+class Context:
+    def __init__(self, *pages):
+        self.pages = list(pages)
+
+    def new_page(self):
+        raise AssertionError("no new tab should be opened")
+
+
+def learned(live_usage):
+    from note4_claude.readers.usage_reader import DataRequests, _read_feed
+
+    known = DataRequests()
+    assert not known.usable
+    _read_feed(Page(), [("usage", Response(live_usage, url="u1")), ("usage", Response(RESETS["some_code_name"], url="u1")),
+                        ("credits", Response(CREDITS, url="c")), ("spend", Response({}, ok=False, url="s")),
+                        ("app", Response(APP, url="a"))], known, timeout_ms=9000, settle_ms=250)
+    return known
+
+
+def test_a_full_load_teaches_the_requests_that_worked(live_usage):
+    known = learned(live_usage)
+    assert known.usable and known.plan == "Ultra"
+    assert known.urls == [("usage", "u1"), ("credits", "c")]      # no repeats, refusals or start-up data
+
+
+def test_a_light_read_reuses_the_blank_tab_and_keeps_it(live_usage):
+    from note4_claude.readers.usage_reader import LIGHT_URL, _read_light
+
+    tab = Tab("about:blank", {"u1": live_usage, "c": CREDITS})
+    for _ in range(2):
+        u = parse(_read_light(Context(tab), learned(live_usage)), datetime.now().astimezone())
+        assert (u.plan, u.windows[0].pct, u.money.usage_credits_usd) == ("Ultra", 33, 8.2)
+    assert tab.gotos == [LIGHT_URL] and tab.asked == ["u1", "c"]
+
+
+def test_a_refused_light_read_asks_for_the_full_page(live_usage):
+    from note4_claude.readers.usage_reader import LIGHT_URL, _read_light
+
+    assert _read_light(Context(Tab(LIGHT_URL)), learned(live_usage)) is None
+
+
+def test_learned_requests_expire_after_a_day():
+    from note4_claude.readers.usage_reader import FULL_LOAD_EVERY_S, DataRequests
+
+    now = [1000.0]
+    known = DataRequests(clock=lambda: now[0])
+    known.learn([("usage", "u")], "Ultra")
+    now[0] += FULL_LOAD_EVERY_S - 1
+    assert known.usable
+    now[0] += 1
+    assert not known.usable

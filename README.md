@@ -75,9 +75,10 @@ python3 -m venv .venv
 .venv/bin/note4-claude install          # run it in the background (LaunchAgent, restarts if it crashes)
 ```
 
-Chrome loads the usage page at most once every 5 minutes, and the collector reads the data claude.ai sends that page. If
-that data is missing or has changed, it falls back to the visible page. The data is undocumented and can change without
-notice; the log then says `usage data not usable, reading the page instead`.
+Usage is read at most once every 5 minutes. At start-up and once a day, Chrome loads the usage page and the collector reads
+the data claude.ai sends it. In between, a nearly blank claude.ai tab asks for the same data without loading the page. If
+that fails, the page is loaded again, and if its data has changed too, the visible page is read. The data is undocumented
+and can change without notice; the log then says `usage data not usable`.
 
 The collector reads the usage page by attaching to a normal Chrome that it starts on the dedicated profile (a minimized
 window; the debugging port is bound to 127.0.0.1 only). A browser launched by automation gets a "verify you are human"
