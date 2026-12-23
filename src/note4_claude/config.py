@@ -8,6 +8,7 @@ from pathlib import Path
 
 from note4_claude import paths
 
+MIN_USAGE_INTERVAL_S = 300  # claude.ai is never read more often than this, whatever the config file says
 DELIVERIES = ("lan", "cloud")
 DEFAULT_API_BASE = "https://cloud.zectrix.com"
 
@@ -19,7 +20,7 @@ class ConfigError(ValueError):
 @dataclass
 class Config:
     device_id: str = ""
-    usage_interval_s: int = 240
+    usage_interval_s: int = MIN_USAGE_INTERVAL_S
     status_interval_s: int = 300
     api_base: str = DEFAULT_API_BASE
     delivery: str = "lan"
@@ -57,6 +58,7 @@ def load(path: Path | None = None) -> Config:
     names = {f.name for f in fields(Config)}
     cfg = Config(**{k: v for k, v in data.items() if k in names})
     _validate(cfg, path)
+    cfg.usage_interval_s = max(cfg.usage_interval_s, MIN_USAGE_INTERVAL_S)
     return cfg
 
 

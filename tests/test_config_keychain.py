@@ -6,15 +6,21 @@ from note4_claude.config import Config, load, save
 
 def test_config_round_trip(tmp_path):
     p = tmp_path / "config.toml"
-    cfg = Config(device_id="AA:BB", usage_interval_s=120, status_interval_s=600)
+    cfg = Config(device_id="AA:BB", usage_interval_s=900, status_interval_s=600)
     save(cfg, p)
     assert load(p) == cfg
 
 
 def test_missing_config_gives_defaults(tmp_path):
     cfg = load(tmp_path / "nope.toml")
-    assert cfg.device_id == "" and cfg.usage_interval_s == 240 and cfg.status_interval_s == 300
+    assert cfg.device_id == "" and cfg.usage_interval_s == 300 and cfg.status_interval_s == 300
     assert not hasattr(cfg, "headless")
+
+
+def test_usage_is_never_read_more_than_every_five_minutes(tmp_path):
+    p = tmp_path / "config.toml"
+    p.write_text("usage_interval_s = 240\n")            # written by earlier versions
+    assert load(p).usage_interval_s == 300
 
 
 def test_config_file_does_not_contain_the_zectrix_api_key(tmp_path):

@@ -4,6 +4,7 @@ import re
 from datetime import datetime, timedelta, timezone
 from itertools import pairwise
 
+from note4_claude.feed import TOLERANCE, WINDOW_LEN, is_feed, parse_feed
 from note4_claude.models import LimitReset, Money, ParseFailed, Usage, Window, WindowKind
 
 WEEKDAYS = {"mon": 0, "tue": 1, "wed": 2, "thu": 3, "fri": 4, "sat": 5, "sun": 6}
@@ -18,12 +19,6 @@ ICON_RE = re.compile("[\ue000-\uf8ff]")
 ODD_SPACES = {0xA0: " ", 0x202F: " ", 0x2009: " "}
 # A model limit nested under "This week": its name on one line, then this caption.
 MODEL_CAP_RE = re.compile(r"Up to \d{1,3}% of your weekly limit", re.I)
-WINDOW_LEN = {
-    WindowKind.SESSION_5H: timedelta(hours=5),
-    WindowKind.WEEK: timedelta(days=7),
-    WindowKind.MODEL_WEEK: timedelta(days=7),
-}
-TOLERANCE = timedelta(minutes=1)
 # The page's progress bars, which the reader appends to the visible text: "29 This week". Their values are
 # accessibility attributes, so they survive rewordings of the text around them.
 METERS_HEADING = "Usage meters"
@@ -198,6 +193,9 @@ def _parse_resets(lines: list[str], now: datetime, windows: tuple[Window, ...]) 
 
 
 def parse(text: str, now: datetime) -> Usage:
+    """What the reader returned: the page's data (JSON), or its visible text when that could not be used."""
+    if is_feed(text):
+        return parse_feed(text, now)
     # claude.ai's icon font (chevrons, info buttons) shows up as private-use glyphs, often on lines of their own.
     lines = [s for s in (ln.strip() for ln in ICON_RE.sub("", text).translate(ODD_SPACES).splitlines()) if s]
     lines, meters = _split_meters(lines)

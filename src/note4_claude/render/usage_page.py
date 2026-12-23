@@ -195,7 +195,7 @@ def render_usage(
 
     plan = usage.plan.replace("(", "").replace(")", "").upper()
     draw_header(
-        d, f"CLAUDE - {plan}",
+        d, f"CLAUDE - {plan}" if plan else "CLAUDE USAGE",
         updated=usage.captured_at if show_clock else None,
         stale=stale_label(stale_since, now) if stale_since else None,
     )

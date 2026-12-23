@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import json
+import logging
 import socket
 import subprocess
 import time
 import urllib.request
+from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -12,9 +14,11 @@ from playwright.sync_api import Error as PWError
 from playwright.sync_api import TimeoutError as PWTimeout
 from playwright.sync_api import sync_playwright
 
+from note4_claude import feed
 from note4_claude.models import NotLoggedIn, ParseFailed, TransientError
 from note4_claude.parser import METERS_HEADING, with_meters
 
+log = logging.getLogger("note4_claude")
 USAGE_URL = "https://claude.ai/new#settings/usage"
 HOME_URL = "https://claude.ai/"
 CHROME_APP = "Google Chrome"
@@ -218,6 +222,37 @@ def _timeout_error(page) -> Exception:
     return TransientError("usage modal did not appear in time")
 
 
+def _read_feed(page, responses: list, *, timeout_ms: int, settle_ms: int = 8000, poll_ms: int = 250) -> str | None:
+    """The usage data among the page's own responses, or None if it never came or is not what we know.
+
+    ``responses`` fills up while the page loads. Once the limits are in, the optional parts get a bounded wait.
+    """
+    snap, waited, limits_at = feed.Snapshot(), 0, None
+    while not snap.complete and waited < timeout_ms:
+        if is_login_url(page.url):
+            return None
+        page.wait_for_timeout(poll_ms)
+        waited += poll_ms
+        while responses:
+            name, response = responses.pop(0)
+            try:
+                if response.ok:
+                    snap.add(name, response.json())
+            except (PWError, ValueError) as e:      # the body is gone, or not JSON
+                log.info("could not read the %s response: %s", name, e)
+        if limits_at is None and "limits" in snap.data:
+            limits_at = waited
+        if limits_at is not None and waited - limits_at >= settle_ms:
+            break
+    text = snap.to_text()
+    try:
+        feed.parse_feed(text, datetime.now().astimezone())
+    except ParseFailed as e:
+        log.warning("usage data not usable, reading the page instead: %s", e)
+        return None
+    return text
+
+
 def read_usage_text(
     profile_dir: Path,
     *,
@@ -225,7 +260,7 @@ def read_usage_text(
     screenshot_to: Path | None = None,
     port: int = CDP_PORT,
 ) -> str:
-    """Open the usage modal in the collector's Chrome and return its innerText."""
+    """Load the usage page in the collector's Chrome and return the data it received, else its visible text."""
     ensure_chrome(profile_dir, port)
     ensure_window(port)
     with sync_playwright() as p:
@@ -237,8 +272,12 @@ def read_usage_text(
         try:
             ctx = browser.contexts[0] if browser.contexts else browser.new_context()
             page = ctx.new_page()
+            responses: list = []
+            page.on("response", lambda r: responses.append((name, r)) if (name := feed.endpoint(r.url)) else None)
             try:
                 page.goto(USAGE_URL, wait_until="domcontentloaded", timeout=timeout_ms)
+                if text := _read_feed(page, responses, timeout_ms=timeout_ms // 2):
+                    return text
                 page.wait_for_selector(DIALOG, timeout=timeout_ms)
                 page.wait_for_function(HAS_USAGE_JS, timeout=timeout_ms)
             except PWTimeout as e:
