@@ -3,6 +3,13 @@
 Claude plan usage and Anthropic status on a [ZECTRIX NOTE4 Devkit](https://zectrix.com/en/note4-developer-kit.html)
 e-paper display (4.2", 400x300, monochrome).
 
+<p>
+  <img src="docs/images/device-usage.jpg" width="400" alt="NOTE4 Devkit showing the usage page: weekly gauges, free resets, credits and month spend">
+  <img src="docs/images/device-status.jpg" width="400" alt="NOTE4 Devkit showing the Anthropic status page: five components with 90-day uptime bars">
+</p>
+
+*The usage and status pages on a real NOTE4 Devkit.*
+
 ![Usage page](tests/golden/usage_q.png) ![Status page](tests/golden/status.png)
 
 *Pages rendered by the collector from sample data (not device photos); the device shows exactly these 1-bit frames.*
